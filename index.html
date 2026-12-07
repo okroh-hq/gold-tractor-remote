@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Gold Tractor</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee;
+    font-family: -apple-system, system-ui, sans-serif; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; touch-action: none; }
+  main { height: 100%; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 28px; padding: 24px; box-sizing: border-box; }
+  #connect { font-size: 20px; padding: 14px 28px; border-radius: 12px; border: 0;
+    background: #2b6cb0; color: #fff; }
+  #go { width: 78vmin; height: 78vmin; max-width: 420px; max-height: 420px; border-radius: 50%;
+    border: 6px solid #c9a227; background: #3a2f0b; color: #f4d35e; font-size: 44px; font-weight: 700; }
+  #go.on { background: #c9a227; color: #111; }
+  #go:disabled { opacity: .3; }
+  #status { font-size: 18px; min-height: 1.4em; text-align: center; }
+  small { color: #888; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <button id="connect">Connect to GoldTractor</button>
+  <button id="go" disabled>HOLD<br>100%</button>
+  <div id="status">Not connected</div>
+  <small>Hold to drive at full power. Let go to stop. 30 s max per push.</small>
+</main>
+<script>
+const SERVICE = '19b10000-e8f2-537e-4f6c-d104768a1214';
+const CMD     = '19b10001-e8f2-537e-4f6c-d104768a1214';
+const STATUS  = '19b10002-e8f2-537e-4f6c-d104768a1214';
+const enc = new TextEncoder();
+const statusEl = document.getElementById('status');
+const go = document.getElementById('go');
+let cmd = null, timer = null, busy = false;
+
+async function send(letter) {
+  if (!cmd || busy) return;
+  busy = true;
+  try { await (cmd.writeValueWithoutResponse ? cmd.writeValueWithoutResponse(enc.encode(letter)) : cmd.writeValue(enc.encode(letter))); }
+  catch (e) { statusEl.textContent = 'Send failed: ' + e.message; }
+  busy = false;
+}
+
+document.getElementById('connect').onclick = async () => {
+  if (!navigator.bluetooth) { statusEl.textContent = 'No Bluetooth here. On iPhone, open this page in the Bluefy app.'; return; }
+  try {
+    statusEl.textContent = 'Pick GoldTractor...';
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'GoldTractor' }], optionalServices: [SERVICE] });
+    dev.addEventListener('gattserverdisconnected', () => { cmd = null; go.disabled = true; release(); statusEl.textContent = 'Disconnected'; });
+    const svc = await (await dev.gatt.connect()).getPrimaryService(SERVICE);
+    cmd = await svc.getCharacteristic(CMD);
+    try {
+      const st = await svc.getCharacteristic(STATUS);
+      await st.startNotifications();
+      st.addEventListener('characteristicvaluechanged', e => statusEl.textContent = new TextDecoder().decode(e.target.value));
+    } catch (e) {}
+    go.disabled = false;
+    statusEl.textContent = 'Connected. Hold the button.';
+  } catch (e) { statusEl.textContent = 'Connect failed: ' + e.message; }
+};
+
+function press(e) {
+  e.preventDefault();
+  if (go.disabled || timer) return;
+  go.classList.add('on');
+  send('w');
+  timer = setInterval(() => send('w'), 150);   // heartbeat: the tractor stops 0.5 s after these stop
+}
+function release() {
+  if (timer) { clearInterval(timer); timer = null; }
+  go.classList.remove('on');
+  busy = false; send('s');
+}
+go.addEventListener('pointerdown', press);
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => go.addEventListener(t, release));
+document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+</script>
+</body>
+</html>
